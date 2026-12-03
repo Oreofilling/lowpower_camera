@@ -1,8 +1,10 @@
 /*
  * CT-Prov/1 capabilities and config.get (protocol doc sections 8 and 10,
- * CT_CONFIG_SCHEMA.md). NE101 shape: wifi/cellular/mqtt/webhook, no comm
- * section, wifi without bssid, cellular without roaming, webhook without
- * secret (doc 8 rules + schema 10.1 mapping).
+ * CT_CONFIG_SCHEMA.md). NE101 shape: wifi, the network section of the
+ * module the unit carries (cellular on a CAT1 unit; halow listed read-only
+ * on a HaLow unit), then mqtt/webhook; no comm section, wifi without bssid,
+ * cellular without roaming, webhook without secret (doc 8 rules + schema
+ * 10.1 mapping).
  */
 #include "ct_prov_config.h"
 
@@ -94,7 +96,25 @@ static void emit_section_row(ct_emit_t *e, bool *first, const char *name,
     ct_emit_str(e, "]}");
 }
 
-size_t ct_prov_capabilities_response(int64_t id, bool wifi_scannable,
+bool ct_prov_section_writable(const char *name,
+                              ct_prov_net_module_t net_module)
+{
+    if (name == NULL) {
+        return false;
+    }
+    if (strcmp(name, "wifi") == 0 || strcmp(name, "mqtt") == 0 ||
+        strcmp(name, "webhook") == 0) {
+        return true;
+    }
+    if (strcmp(name, "cellular") == 0) {
+        return net_module == CT_PROV_NET_CELLULAR;
+    }
+    return false;
+}
+
+size_t ct_prov_capabilities_response(int64_t id,
+                                     ct_prov_net_module_t net_module,
+                                     bool wifi_scannable,
                                      const char *current_network,
                                      char *scratch, size_t scratch_cap,
                                      char *resp, size_t resp_cap)
@@ -102,6 +122,10 @@ size_t ct_prov_capabilities_response(int64_t id, bool wifi_scannable,
     static const char *const k_wifi[] = {"ssid", "password", NULL};
     static const char *const k_cellular[] = {"apn", "username", "password",
                                              "pin", "auth", NULL};
+    /* Read-only: config.set has no halow section. The firmware keeps the
+     * HaLow credentials in the wifi section's keys (CT_CONFIG_SCHEMA.md
+     * 10.1), so this row only names the uplink the unit carries. */
+    static const char *const k_halow[] = {NULL};
     static const char *const k_mqtt[] = {"enable",
                                          "host",
                                          "port",
@@ -120,8 +144,16 @@ size_t ct_prov_capabilities_response(int64_t id, bool wifi_scannable,
     bool first = true;
     emit_section_row(&e, &first, "wifi", "network", true, wifi_scannable,
                      k_wifi);
-    emit_section_row(&e, &first, "cellular", "network", true, false,
-                     k_cellular);
+    /* The network section of the module this unit carries; a unit without
+     * the module does not declare the section at all. */
+    if (net_module == CT_PROV_NET_CELLULAR) {
+        emit_section_row(&e, &first, "cellular", "network", true, false,
+                         k_cellular);
+    }
+    if (net_module == CT_PROV_NET_HALOW) {
+        emit_section_row(&e, &first, "halow", "network", false, false,
+                         k_halow);
+    }
     emit_section_row(&e, &first, "mqtt", "service", true, false, k_mqtt);
     emit_section_row(&e, &first, "webhook", "service", true, false, k_webhook);
     ct_emit_str(&e, "],\"current\":{\"network\":");

@@ -494,7 +494,7 @@ JSON 使用 UTF-8，顶层必须为 object，禁止 BOM。字段名区分大小�
 
 规则：
 
-- Server 只返回本机固件实际实现并可持久化的节和字段。NE101 不返回 `comm` 节（网络类型由固件探测决定）；NE101 的 `wifi` 节不含 `bssid`，`cellular` 节不含 `roaming`。
+- Server 只返回本机固件实际实现并可持久化的节和字段。NE101 不返回 `comm` 节（网络类型由固件探测决定）；NE101 的 `wifi` 节不含 `bssid`，`cellular` 节不含 `roaming`。NE101 的网络节还随 `netModule_check()` 的硬件探测结果变化：`cellular` 只在带 CAT1 模块的机器上返回；HaLow 机型在 `wifi` 之后列出只读的 `halow` 节（`fields` 为空，账号仍经 `wifi` 节写入）且不返回 `cellular`。没有对应模块的节不返回，提交时返回 `SECTION_NOT_SUPPORTED`。
 - `kind` 取值：`network`（联网方式）、`service`（数据出口）、`selector`（显式选择网络类型）。
 - `fields` 决定 `config.set` 可提交的字段和页面表单项；未列出的字段不得提交。
 - `scannable=true` 的网络节支持 `communication.scan`。

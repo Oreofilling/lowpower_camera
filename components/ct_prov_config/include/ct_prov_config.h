@@ -49,17 +49,42 @@ typedef struct ct_prov_scan_item {
 } ct_prov_scan_item_t;
 
 /*
+ * The uplink module this unit carries, as decided by the firmware's own
+ * hardware probing. It selects the network sections the capability answer
+ * declares (doc 8: the sections the firmware implements and can persist on
+ * this unit). A unit lists a network section only when it has the module
+ * for it.
+ */
+typedef enum {
+    CT_PROV_NET_WIFI = 0, /* Wi-Fi only: neither a HaLow nor a CAT1 module */
+    CT_PROV_NET_CELLULAR, /* CAT1 module */
+    CT_PROV_NET_HALOW,    /* HaLow (Morse) module */
+} ct_prov_net_module_t;
+
+/*
  * Every handler encodes one complete response envelope into resp and
  * returns its length, or 0 when even the error response does not fit
  * (the GATT layer then answers INTERNAL_ERROR). scratch is the
  * caller-provided assembly buffer for the data object.
  */
-size_t ct_prov_capabilities_response(int64_t id, bool wifi_scannable,
+size_t ct_prov_capabilities_response(int64_t id,
+                                     ct_prov_net_module_t net_module,
+                                     bool wifi_scannable,
                                      const char *current_network,
                                      char *scratch, size_t scratch_cap,
                                      char *resp, size_t resp_cap);
 
+/* Whether config.set may write the named section on a unit with
+ * net_module: true for exactly the sections the capability answer
+ * declares as configurable. halow is listed read-only on HaLow units (there
+ * is no halow section to write: the firmware keeps the HaLow credentials in
+ * the wifi section's keys, CT_CONFIG_SCHEMA.md 10.1) and is never
+ * writable. */
+bool ct_prov_section_writable(const char *name,
+                              ct_prov_net_module_t net_module);
+
 size_t ct_prov_config_set_response(int64_t id, const char *data_json,
+                                   ct_prov_net_module_t net_module,
                                    const ct_prov_store_t *store,
                                    char *scratch, size_t scratch_cap,
                                    char *resp, size_t resp_cap);

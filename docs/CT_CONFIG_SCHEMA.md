@@ -24,14 +24,14 @@
 | 节名 | kind | 通用字段 | NE101 | NE301 |
 | --- | --- | --- | --- | --- |
 | `wifi` | network | ssid、password、bssid | ssid、password | ssid、password、bssid |
-| `cellular` | network | apn、username、password、pin、auth | apn、username、password、pin、auth | apn、username、password、pin、auth、roaming |
-| `halow` | network | ssid、password、country | ssid、password、country | 以 SKU 为准 |
+| `cellular` | network | apn、username、password、pin、auth | apn、username、password、pin、auth（仅带 CAT1 模块的机器声明） | apn、username、password、pin、auth、roaming |
+| `halow` | network | ssid、password、country | 仅 HaLow 机型声明，只读、无字段；账号经 `wifi` 节写入 | 以 SKU 为准 |
 | `ethernet` | network | 无字段 | 不适用 | 无字段（PoE 供电） |
 | `comm` | selector | type | 不声明（固件自动探测） | type |
 | `mqtt` | service | enable、host、port、client_id、username、password、tls、topic、qos | 除 bssid 类差异外全支持 | hostname/client_id/证书路径映射 |
 | `webhook` | service | enable、url、secret、header | enable（push:mode）、url、header | enable、url、secret |
 
-`comm` 节只出现在支持显式选择网络类型的设备能力中；NE101 的网络类型由 `netModule_check()` 按硬件探测写回，不提供该节。
+`comm` 节只出现在支持显式选择网络类型的设备能力中；NE101 的网络类型由 `netModule_check()` 按硬件探测写回，不提供该节。NE101 的网络节同样随这次探测的结果声明：没有对应模块的机器不列出该节，`config.set` 提交它返回 `SECTION_NOT_SUPPORTED`。
 
 ## 3. wifi 节
 
@@ -185,6 +185,8 @@ Ethernet/PoE 设备插线即用（DHCP），本节无可写字段。设备通常
 | webhook.secret | 不支持；能力不声明 |
 
 应用时机：写入 NVS 后由 `netModule_open()` 在下次联网或重启时应用，`config.set.result` 的 `apply` 报告 `reconnect`。
+
+能力声明：`dev:netmod` 为 `cat1` 的机器才声明 `cellular`；为 `halow` 的机器另声明只读的 `halow` 节，账号仍复用上表的 `wifi:ssid`、`wifi:password`。
 
 ### 10.2 NE301（STM32N6570 + Si91x + W5500，Services 架构）
 

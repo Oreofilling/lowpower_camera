@@ -412,6 +412,7 @@ static int write_section(const ct_prov_store_t *store, const cJSON *sec,
 }
 
 size_t ct_prov_config_set_response(int64_t id, const char *data_json,
+                                   ct_prov_net_module_t net_module,
                                    const ct_prov_store_t *store,
                                    char *scratch, size_t scratch_cap,
                                    char *resp, size_t resp_cap)
@@ -430,10 +431,12 @@ size_t ct_prov_config_set_response(int64_t id, const char *data_json,
     }
 
     /* Pass 1 over every submitted section; nothing is written until all of
-     * them validate (doc 10 all-or-nothing). */
+     * them validate (doc 10 all-or-nothing). A section this unit does not
+     * declare (doc 8) is refused like an unknown one. */
     for (const cJSON *sec = root->child; sec != NULL; sec = sec->next) {
         const section_spec_t *spec = find_section(sec->string);
-        if (spec == NULL) {
+        if (spec == NULL ||
+            !ct_prov_section_writable(sec->string, net_module)) {
             char msg[64];
             snprintf(msg, sizeof(msg), "section not declared: %.32s",
                      sec->string != NULL ? sec->string : "?");

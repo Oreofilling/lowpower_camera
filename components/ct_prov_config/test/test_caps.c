@@ -31,8 +31,10 @@ static void test_capabilities_shape(void)
 {
     char scratch[2048];
     char resp[RESP_CAP];
+    /* A CAT1 unit: wifi, cellular and the two services. */
     const size_t n = ct_prov_capabilities_response(
-        7, true, NULL, scratch, sizeof(scratch), resp, sizeof(resp));
+        7, CT_PROV_NET_CELLULAR, false, NULL, scratch, sizeof(scratch), resp,
+        sizeof(resp));
     CHECK(n > 0, "caps", "response length %zu", n);
 
     cJSON *root = cJSON_Parse(resp);
@@ -68,8 +70,8 @@ static void test_capabilities_shape(void)
     /* NE101 rules (doc 8): wifi lacks bssid, cellular lacks roaming,
      * webhook lacks secret; only wifi is scannable. */
     const cJSON *wifi = cJSON_GetArrayItem(sections, 0);
-    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(wifi, "scannable")), "caps",
-          "wifi scannable with radio");
+    CHECK(cJSON_IsFalse(cJSON_GetObjectItem(wifi, "scannable")), "caps",
+          "wifi not scannable on cat1 hardware");
     const cJSON *wifi_fields = cJSON_GetObjectItem(wifi, "fields");
     CHECK(cJSON_GetArraySize(wifi_fields) == 2, "caps", "wifi fields 2");
     CHECK(strcmp(cJSON_GetArrayItem(wifi_fields, 0)->valuestring, "ssid") ==
@@ -104,12 +106,183 @@ static void test_capabilities_shape(void)
     cJSON_Delete(root);
 }
 
+/* Section count and a name lookup, straight off the parsed answer. */
+static int section_count(const cJSON *root)
+{
+    return cJSON_GetArraySize(
+        cJSON_GetObjectItem(cJSON_GetObjectItem(root, "data"), "sections"));
+}
+
+static const cJSON *section_named(const cJSON *root, const char *name)
+{
+    const cJSON *sec = NULL;
+    cJSON_ArrayForEach(sec, cJSON_GetObjectItem(
+                           cJSON_GetObjectItem(root, "data"), "sections")) {
+        if (strcmp(cJSON_GetObjectItem(sec, "name")->valuestring, name) == 0) {
+            return sec;
+        }
+    }
+    return NULL;
+}
+
+static cJSON *section_at(const cJSON *root, int index)
+{
+    return cJSON_GetArrayItem(
+        cJSON_GetObjectItem(cJSON_GetObjectItem(root, "data"), "sections"),
+        index);
+}
+
+static bool flag_is(const cJSON *sec, const char *name, bool expected)
+{
+    const cJSON *item = cJSON_GetObjectItem(sec, name);
+    return cJSON_IsBool(item) &&
+           (expected ? cJSON_IsTrue(item) : cJSON_IsFalse(item));
+}
+
+/* One capabilities answer for an unconfigured unit, parsed back. */
+static cJSON *capabilities_for(ct_prov_net_module_t net_module,
+                               bool wifi_scannable, const char *ctx)
+{
+    char scratch[2048];
+    char resp[RESP_CAP];
+    const size_t n = ct_prov_capabilities_response(
+        7, net_module, wifi_scannable, NULL, scratch, sizeof(scratch), resp,
+        sizeof(resp));
+    CHECK(n > 0, ctx, "response length %zu", n);
+
+    cJSON *root = cJSON_Parse(resp);
+    CHECK(root != NULL, ctx, "response is valid JSON");
+    return root;
+}
+
+/*
+ * The network sections follow the module the firmware's hardware probing
+ * found (doc 8: only the sections this unit can use). A Wi-Fi unit carries
+ * neither a CAT1 nor a HaLow module, so it declares wifi plus the services.
+ */
+static void test_capabilities_wifi_unit(void)
+{
+    const char *ctx = "caps-wifi";
+    cJSON *root = capabilities_for(CT_PROV_NET_WIFI, true, ctx);
+    if (root == NULL) {
+        return;
+    }
+    CHECK(section_count(root) == 3, ctx, "wifi unit declares 3 sections");
+
+    const cJSON *wifi = section_named(root, "wifi");
+    CHECK(wifi != NULL, ctx, "wifi declared");
+    if (wifi != NULL) {
+        CHECK(flag_is(wifi, "configurable", true), ctx, "wifi configurable");
+        CHECK(flag_is(wifi, "scannable", true), ctx, "wifi scannable");
+    }
+    CHECK(section_named(root, "cellular") == NULL, ctx,
+          "no cellular section without a CAT1 module");
+    CHECK(section_named(root, "halow") == NULL, ctx,
+          "no halow section without a HaLow module");
+    CHECK(section_named(root, "mqtt") != NULL, ctx, "mqtt declared");
+    CHECK(section_named(root, "webhook") != NULL, ctx, "webhook declared");
+
+    /* Wire order: wifi, then the services. */
+    CHECK(strcmp(cJSON_GetObjectItem(section_at(root, 0), "name")
+                     ->valuestring,
+                 "wifi") == 0,
+          ctx, "section 0 is wifi");
+    CHECK(strcmp(cJSON_GetObjectItem(section_at(root, 1), "name")
+                     ->valuestring,
+                 "mqtt") == 0,
+          ctx, "section 1 is mqtt");
+    CHECK(strcmp(cJSON_GetObjectItem(section_at(root, 2), "name")
+                     ->valuestring,
+                 "webhook") == 0,
+          ctx, "section 2 is webhook");
+    cJSON_Delete(root);
+}
+
+/*
+ * A HaLow unit lists halow for display only: config.set has no halow
+ * section (the firmware keeps the HaLow credentials in the wifi section's
+ * keys), so the row only names the uplink the unit carries.
+ */
+static void test_capabilities_halow_unit(void)
+{
+    const char *ctx = "caps-halow";
+    cJSON *root = capabilities_for(CT_PROV_NET_HALOW, true, ctx);
+    if (root == NULL) {
+        return;
+    }
+    CHECK(section_count(root) == 4, ctx, "halow unit declares 4 sections");
+
+    const cJSON *wifi = section_named(root, "wifi");
+    CHECK(wifi != NULL && flag_is(wifi, "configurable", true), ctx,
+          "wifi stays configurable on a halow unit");
+    CHECK(section_named(root, "cellular") == NULL, ctx,
+          "no cellular section on a halow unit");
+
+    const cJSON *halow = section_named(root, "halow");
+    CHECK(halow != NULL, ctx, "halow declared");
+    if (halow != NULL) {
+        CHECK(strcmp(cJSON_GetObjectItem(halow, "kind")->valuestring,
+                     "network") == 0,
+              ctx, "halow kind network");
+        CHECK(flag_is(halow, "configurable", false), ctx,
+              "halow is read-only");
+        CHECK(flag_is(halow, "scannable", false), ctx, "halow not scannable");
+        CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(halow, "fields")) == 0,
+              ctx, "halow lists no writable fields");
+    }
+
+    /* Wire order: halow sits between wifi and the services. */
+    CHECK(strcmp(cJSON_GetObjectItem(section_at(root, 1), "name")
+                     ->valuestring,
+                 "halow") == 0,
+          ctx, "section 1 is halow");
+    CHECK(strcmp(cJSON_GetObjectItem(section_at(root, 2), "name")
+                     ->valuestring,
+                 "mqtt") == 0,
+          ctx, "section 2 is mqtt");
+    cJSON_Delete(root);
+}
+
+/* config.set accepts exactly the sections the answer declares as
+ * configurable. */
+static void test_section_writable(void)
+{
+    const char *ctx = "caps-writable";
+    CHECK(ct_prov_section_writable("wifi", CT_PROV_NET_WIFI), ctx,
+          "wifi on a wifi unit");
+    CHECK(ct_prov_section_writable("wifi", CT_PROV_NET_CELLULAR), ctx,
+          "wifi on a cat1 unit");
+    CHECK(ct_prov_section_writable("wifi", CT_PROV_NET_HALOW), ctx,
+          "wifi on a halow unit");
+    CHECK(!ct_prov_section_writable("cellular", CT_PROV_NET_WIFI), ctx,
+          "no cellular on a wifi unit");
+    CHECK(ct_prov_section_writable("cellular", CT_PROV_NET_CELLULAR), ctx,
+          "cellular on a cat1 unit");
+    CHECK(!ct_prov_section_writable("cellular", CT_PROV_NET_HALOW), ctx,
+          "no cellular on a halow unit");
+    for (int m = 0; m < 3; m++) {
+        CHECK(!ct_prov_section_writable("halow", (ct_prov_net_module_t)m), ctx,
+              "halow is read-only (module %d)", m);
+        CHECK(ct_prov_section_writable("mqtt", (ct_prov_net_module_t)m), ctx,
+              "mqtt on every unit (module %d)", m);
+        CHECK(ct_prov_section_writable("webhook", (ct_prov_net_module_t)m),
+              ctx, "webhook on every unit (module %d)", m);
+    }
+    CHECK(!ct_prov_section_writable("comm", CT_PROV_NET_WIFI), ctx,
+          "comm is never declared");
+    CHECK(!ct_prov_section_writable("nope", CT_PROV_NET_WIFI), ctx,
+          "unknown section name");
+    CHECK(!ct_prov_section_writable(NULL, CT_PROV_NET_WIFI), ctx,
+          "NULL section name");
+}
+
 static void test_capabilities_current_and_scannable(void)
 {
     char scratch[2048];
     char resp[RESP_CAP];
-    ct_prov_capabilities_response(8, false, "wifi", scratch, sizeof(scratch),
-                                  resp, sizeof(resp));
+    ct_prov_capabilities_response(8, CT_PROV_NET_CELLULAR, false, "wifi",
+                                  scratch, sizeof(scratch), resp,
+                                  sizeof(resp));
     cJSON *root = cJSON_Parse(resp);
     CHECK(root != NULL, "caps-current", "parse");
     if (root == NULL) {
@@ -275,6 +448,9 @@ static void test_config_get_empty_and_masked(void)
 int main(void)
 {
     test_capabilities_shape();
+    test_capabilities_wifi_unit();
+    test_capabilities_halow_unit();
+    test_section_writable();
     test_capabilities_current_and_scannable();
     test_config_get_empty_and_masked();
     printf("caps/get: %d checks, %d failures\n", g_checks, g_failures);

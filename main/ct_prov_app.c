@@ -138,6 +138,19 @@ static const char *current_network_name(void)
     return v[0] != '\0' ? "wifi" : NULL;
 }
 
+/* Doc 8: the network sections declared follow the module the firmware's
+ * hardware probing selected at boot (one uplink per unit). */
+static ct_prov_net_module_t net_module_kind(void)
+{
+    if (netModule_is_cat1()) {
+        return CT_PROV_NET_CELLULAR;
+    }
+    if (netModule_is_mmwifi()) {
+        return CT_PROV_NET_HALOW;
+    }
+    return CT_PROV_NET_WIFI;
+}
+
 /*
  * Refresh the scan cache: one blocking all-channel scan (~1.5-2 s). This
  * runs inside the NimBLE host task; the BLE controller keeps the link at
@@ -312,8 +325,8 @@ static size_t dispatch_request_scratch(const ct_prov_envelope_t *req, char *resp
     }
     if (strcmp(req->op, "communication.capabilities.get") == 0) {
         return ct_prov_capabilities_response(
-            req->id, wifi_scannable(), current_network_name(), scratch,
-            scratch_cap, resp, cap);
+            req->id, net_module_kind(), wifi_scannable(),
+            current_network_name(), scratch, scratch_cap, resp, cap);
     }
     if (strcmp(req->op, "config.get") == 0) {
         return ct_prov_config_get_response(req->id, &s_reader, scratch,
@@ -321,7 +334,7 @@ static size_t dispatch_request_scratch(const ct_prov_envelope_t *req, char *resp
     }
     if (strcmp(req->op, "config.set") == 0) {
         return ct_prov_config_set_response(
-            req->id, req->data_json, &s_store, scratch,
+            req->id, req->data_json, net_module_kind(), &s_store, scratch,
             scratch_cap, resp, cap);
     }
     if (strcmp(req->op, "communication.scan") == 0) {

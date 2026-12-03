@@ -108,17 +108,26 @@ static int w_calls(const char *key)
     return r != NULL ? r->calls : 0;
 }
 
-/* Run one config.set and parse the response back. */
-static cJSON *do_set(const char *data, int64_t id)
+/* Run one config.set on a given unit and parse the response back. */
+static cJSON *do_set_on(ct_prov_net_module_t net_module, const char *data,
+                        int64_t id)
 {
     static char scratch[2048];
     static char resp[RESP_CAP];
     w_reset();
-    const size_t n = ct_prov_config_set_response(id, data, &k_store, scratch,
+    const size_t n = ct_prov_config_set_response(id, data, net_module,
+                                                  &k_store, scratch,
                                                   sizeof(scratch), resp,
                                                   sizeof(resp));
     CHECK(n > 0, "set", "response length %zu", n);
     return cJSON_Parse(resp);
+}
+
+/* The existing cases submit every section: run them on a CAT1 unit, the
+ * one kind that declares all of them. */
+static cJSON *do_set(const char *data, int64_t id)
+{
+    return do_set_on(CT_PROV_NET_CELLULAR, data, id);
 }
 
 /* Assert the envelope of an ok response and return its data object. */
@@ -351,8 +360,8 @@ static void test_set_storage_failed(void)
     w_reset();
     g_wfail = 1;
     const size_t n = ct_prov_config_set_response(
-        27, "{\"wifi\":{\"ssid\":\"Home\"}}", &k_store, scratch,
-        sizeof(scratch), resp, sizeof(resp));
+        27, "{\"wifi\":{\"ssid\":\"Home\"}}", CT_PROV_NET_WIFI, &k_store,
+        scratch, sizeof(scratch), resp, sizeof(resp));
     CHECK(n > 0, "storage", "response length %zu", n);
     cJSON *root = cJSON_Parse(resp);
     CHECK(root != NULL, "storage", "parse");
@@ -360,6 +369,54 @@ static void test_set_storage_failed(void)
         err(root, "storage", "STORAGE_FAILED");
         cJSON_Delete(root);
     }
+}
+
+/* doc 10 submission rule: a section this unit does not declare is
+ * SECTION_NOT_SUPPORTED, and none of the request reaches storage. */
+static void test_set_undeclared_section(void)
+{
+    const char *ctx = "set-declared";
+    cJSON *root = do_set_on(
+        CT_PROV_NET_WIFI,
+        "{\"wifi\":{\"ssid\":\"Home\"},\"cellular\":{\"apn\":\"a\"}}", 31);
+    CHECK(root != NULL, ctx, "parse");
+    if (root != NULL) {
+        err(root, ctx, "SECTION_NOT_SUPPORTED");
+        cJSON_Delete(root);
+    }
+    CHECK(g_wn == 0, ctx,
+          "cellular on a wifi unit: nothing written (all-or-nothing)");
+
+    root = do_set_on(CT_PROV_NET_HALOW, "{\"cellular\":{\"apn\":\"a\"}}", 32);
+    CHECK(root != NULL, ctx, "parse (halow unit)");
+    if (root != NULL) {
+        err(root, ctx, "SECTION_NOT_SUPPORTED");
+        cJSON_Delete(root);
+    }
+    CHECK(g_wn == 0, ctx, "cellular on a halow unit: nothing written");
+
+    /* halow is listed read-only on HaLow units and is never writable. */
+    for (int m = 0; m < 3; m++) {
+        root = do_set_on((ct_prov_net_module_t)m,
+                         "{\"halow\":{\"ssid\":\"ct\"}}", 33);
+        CHECK(root != NULL, ctx, "parse (halow section, module %d)", m);
+        if (root != NULL) {
+            err(root, ctx, "SECTION_NOT_SUPPORTED");
+            cJSON_Delete(root);
+        }
+    }
+    CHECK(g_wn == 0, ctx, "halow: nothing written");
+
+    /* The section for the module the unit does carry is still accepted. */
+    root = do_set_on(CT_PROV_NET_CELLULAR, "{\"cellular\":{\"apn\":\"a\"}}",
+                     34);
+    CHECK(root != NULL, ctx, "parse (own section)");
+    if (root != NULL) {
+        (void)ok_data(root, ctx);
+        cJSON_Delete(root);
+    }
+    CHECK(w_val("cat1:apn") != NULL && strcmp(w_val("cat1:apn"), "a") == 0, ctx,
+          "cellular stored on a cat1 unit");
 }
 
 int main(void)
@@ -372,6 +429,7 @@ int main(void)
     test_set_all_or_nothing();
     test_set_validation_matrix();
     test_set_storage_failed();
+    test_set_undeclared_section();
     printf("set: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
